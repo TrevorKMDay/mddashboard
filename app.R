@@ -6,45 +6,71 @@ library(janitor)
 library(readr)
 library(ggrepel)
 library(patchwork)
+library(viridis)
 
-us_states_shift <- readRDS("USA.rds")
-canada <- readRDS("Canada.rds")
-other_na <- readRDS("other_NA.rds")
-IRR <- readRDS("IRR.rds")
+source("read_ss.R")
+
+us_states_shift <- readRDS("USA.rds") %>%
+  left_join(state_owners, by = join_by("abbv" == "name", "region"))
+
+canada <- readRDS("Canada.rds") %>%
+  left_join(state_owners)
+
+other_na <- readRDS("other_NA.rds") %>%
+  left_join(state_owners)
+
+IRR <- readRDS("IRR.rds") %>%
+  left_join(state_owners)
 
 # Define UI for application that draws a histogram
 ui <- fluidPage(
     # Application title
     titlePanel("Manifest Destiny"),
 
-    sidebarLayout(
+    tabsetPanel(
 
-      sidebarPanel(
-        radioButtons("fill", "Fill", choices = c("Regions"))
+      tabPanel("Maps",
+        sidebarLayout(
+
+          sidebarPanel(
+            radioButtons("fill", "Fill",
+                         choices = c("Regions", "Owner", "Points")),
+
+            selectInput("view_as", "View as:",
+                        choices = c("Dan", "Eli", "John", "Trevor", "Tim",
+                                    "Rohin"))
+
+          ),
+
+          mainPanel(
+
+            fluidRow(
+              column(8, plotOutput("us_plot")),
+              column(2, plotOutput("canada_col")),
+              column(2, plotOutput("irr_plot")),
+            ),
+
+          )
+
+        )
+
       ),
 
-      mainPanel(
+      tabPanel("Area",
 
-        fluidRow(
-          column(8, plotOutput("us_plot")),
-          column(2, plotOutput("canada_col")),
-          column(2, plotOutput("irr_plot")),
-        ),
-        # fluidRow(
-        #   column(12, plotOutput("canada_row")),
-        # ),
+         fluidRow(
+           column(4,  plotOutput("area_plot"))
+        )
 
       )
 
     )
-
-
 )
 
 my_theme <- theme_void() +
   theme(legend.position = "none")
 
-color_mapping <- c(
+color_mapping_regions <- c(
   "MAR" = "pink",
   "NER" = "darkred",
   "GLR" = "lightblue",
@@ -55,153 +81,264 @@ color_mapping <- c(
   "IRR" = "blue"
 )
 
-darkcolors <- scales::col_darker(color_mapping, amount = 45)
+dark_colors_regions <- scales::col_darker(color_mapping_regions, amount = 45)
+
+color_mapping_owners <- c(
+  "Eli" = "lightgreen",
+  "Trevor" = "orange",
+  "John" = "purple",
+  "Dan" = "goldenrod1",
+  "Tim" = "grey20"
+)
+
+quickcode::mix.color(color_mapping_owners[c(1, 4, 5)])
+
 
 # Define server logic required to draw a histogram
 server <- function(input, output) {
 
-  output$us_plot <- renderPlot(
+  # Potential points ====
+
+  pp <- reactive({ input$view_as })
+  pp_reg <- reactive({ players_table$regions[[which(players_table$p == pp())]] })
+
+  us_states <- reactive({
+
+    us_states_shift %>%
+      mutate(
+
+        state_points = if_else(pp() %in% current_owner, 0, 10),
+        region_points = if_else(region %in% pp_reg(), 0, 5),
+
+        potential_points = state_points + region_points
+
+      )
+
+  })
+
+  # Set up plots ====
+
+  fill_string <- reactive({
+    case_match(
+      input$fill,
+      "Regions" ~ "region",
+      "Owner" ~ "current_owner",
+      "Points" ~ "potential_points"
+    )
+  })
+
+  color_mapping <- reactive({
+
+    if (input$fill == "Regions")
+      color_mapping_regions
+    else if (input$fill == "Owner")
+      color_mapping_owners
+
+  })
+
+  us_plot <- reactive({
+
+    usp <- ggplot() +
+      geom_sf(data = us_states(),
+              aes_string(fill = fill_string(), color = fill_string(),
+                         geometry = "geometry")) +
+      my_theme
+
+    if (fill_string() %in% c("region", "current_owner")) {
+      usp <- usp +
+        scale_fill_manual(values = color_mapping()) +
+        scale_color_manual(values = dark_colors_regions)
+    } else if (fill_string() == "potential_points"){
+      usp <- usp +
+        scale_fill_viridis(limits = c(0, NA))
+    }
+
+    usp
+
+  })
+
+  output$us_plot <- renderPlot(us_plot())
+
+  bc_plot <- reactive({
 
     ggplot() +
-      geom_sf(data = us_states_shift,
-              aes(fill = region, color = region)) +
+      geom_sf(data = filter(canada, name == "BC"),
+              aes_string(fill = fill_string(), color = fill_string(),
+                         geometry = "geometry")) +
       my_theme +
-      scale_fill_manual(values = color_mapping) +
-      scale_color_manual(values = darkcolors)
+      scale_fill_manual(values = color_mapping()) +
+      scale_color_manual(values = dark_colors_regions)
 
-  )
+  })
 
-  bc_plot <- ggplot() +
-    geom_sf(data = filter(canada, name == "BC"),
-            aes(geometry = poly, fill = region, color = region),
-            ,) +
-    my_theme +
-    scale_fill_manual(values = color_mapping) +
-    scale_color_manual(values = darkcolors)
+  mc_plot <- reactive({
+    ggplot() +
+      geom_sf(data = filter(canada, name == "Mid. Can."),
+              aes_string(fill = fill_string(), color = fill_string(),
+                         geometry = "geometry")
+              ) +
+      my_theme +
+      scale_fill_manual(values = color_mapping())+
+      scale_color_manual(values = dark_colors_regions)
+  })
 
-  mc_plot <- ggplot() +
-    geom_sf(data = filter(canada, name == "Mid. Can."),
-            aes(geometry = poly, fill = region, color = region),
-            ) +
-    my_theme +
-    scale_fill_manual(values = color_mapping)+
-    scale_color_manual(values = darkcolors)
+  pc_plot <- reactive({
+    ggplot() +
+      geom_sf(data = filter(canada, name == "Plains Can."),
+              aes_string(fill = fill_string(), color = fill_string(),
+                         geometry = "geometry")
+              ) +
+      my_theme +
+      scale_fill_manual(values = color_mapping())+
+      scale_color_manual(values = dark_colors_regions)
+  })
 
-  pc_plot <- ggplot() +
-    geom_sf(data = filter(canada, name == "Plains Can."),
-            aes(geometry = poly, fill = region, color = region),
-            ) +
-    my_theme +
-    scale_fill_manual(values = color_mapping)+
-    scale_color_manual(values = darkcolors)
-
-  qc_plot <- ggplot() +
+  qc_plot <- reactive({
+    ggplot() +
       geom_sf(data = filter(canada, name == "Quebec"),
-              aes(geometry = poly, fill = region, color = region),
+              aes_string(fill = fill_string(), color = fill_string(),
+                         geometry = "geometry")
               )+
     my_theme +
-    scale_fill_manual(values = color_mapping)+
-    scale_color_manual(values = darkcolors)
+    scale_fill_manual(values = color_mapping())+
+    scale_color_manual(values = dark_colors_regions)
+  })
 
-  ac_plot <- ggplot() +
+  ac_plot <- reactive({
+    ggplot() +
       geom_sf(data = filter(canada, name == "Atl. Can."),
-              aes(geometry = poly, fill = region, color = region),
+              aes_string(fill = fill_string(), color = fill_string(),
+                         geometry = "geometry")
               ) +
     my_theme +
-    scale_fill_manual(values = color_mapping)+
-    scale_color_manual(values = darkcolors)
+    scale_fill_manual(values = color_mapping())+
+    scale_color_manual(values = dark_colors_regions)
+  })
 
-  tc_plot <- ggplot() +
+  tc_plot <- reactive({
+    ggplot() +
       geom_sf(data = filter(canada, name == "Can. Terr."),
-              aes(geometry = poly, fill = region, color = region),
+              aes_string(fill = fill_string(), color = fill_string(),
+                         geometry = "geometry")
               ) +
     my_theme +
-    scale_fill_manual(values = color_mapping)+
-    scale_color_manual(values = darkcolors)
+    scale_fill_manual(values = color_mapping())+
+    scale_color_manual(values = dark_colors_regions)
+  })
 
 
 
-  mx_plot <- ggplot() +
+  mx_plot <- reactive({
+    ggplot() +
     geom_sf(data = filter(other_na, name == "MxCA"),
-            aes(geometry = geometry, fill = region, color = region),
+            aes_string(fill = fill_string(), color = fill_string(),
+                       geometry = "geometry")
     ) +
     my_theme +
-    scale_fill_manual(values = color_mapping)+
-    scale_color_manual(values = darkcolors)
+    scale_fill_manual(values = color_mapping())+
+    scale_color_manual(values = dark_colors_regions)
+  })
 
-  caribb_plot <- ggplot() +
+  caribb_plot <- reactive({
+    ggplot() +
     geom_sf(data = filter(other_na, name == "Caribb"),
-            aes(geometry = geometry, fill = region, color = region),
+            aes_string(fill = fill_string(), color = fill_string(),
+                       geometry = "geometry")
     ) +
     my_theme +
-    scale_fill_manual(values = color_mapping) +
-    scale_color_manual(values = darkcolors)
+    scale_fill_manual(values = color_mapping()) +
+    scale_color_manual(values = dark_colors_regions)
+  })
 
-  europe_plot <- ggplot() +
+  europe_plot <- reactive({
+    ggplot() +
     geom_sf(data = filter(IRR, name == "Europe"),
-            aes(geometry = geometry, fill = region, color = region),
+            aes_string(fill = fill_string(), color = fill_string(),
+                       geometry = "geometry")
     ) +
     my_theme +
-    scale_fill_manual(values = color_mapping) +
-    scale_color_manual(values = darkcolors)
+    scale_fill_manual(values = color_mapping()) +
+    scale_color_manual(values = dark_colors_regions)
+  })
 
-  africa_plot <- ggplot() +
+  africa_plot <- reactive({
+    ggplot() +
     geom_sf(data = filter(IRR, name == "Africa"),
-            aes(geometry = geometry, fill = region, color = region),
+            aes_string(fill = fill_string(), color = fill_string(),
+                       geometry = "geometry")
     ) +
     my_theme +
-    scale_fill_manual(values = color_mapping) +
-    scale_color_manual(values = darkcolors)
+    scale_fill_manual(values = color_mapping()) +
+    scale_color_manual(values = dark_colors_regions)
+  })
 
-  sa_plot <- ggplot() +
+  sa_plot <- reactive({
+    ggplot() +
     geom_sf(data = filter(IRR, name == "South America"),
-            aes(geometry = geometry, fill = region, color = region),
+            aes_string(fill = fill_string(), color = fill_string(),
+                       geometry = "geometry")
     ) +
     my_theme +
-    scale_fill_manual(values = color_mapping) +
-    scale_color_manual(values = darkcolors)
+    scale_fill_manual(values = color_mapping()) +
+    scale_color_manual(values = dark_colors_regions)
+  })
 
-  asia_plot <- ggplot() +
+  asia_plot <- reactive({
+    ggplot() +
     geom_sf(data = filter(IRR, name == "Asia"),
-            aes(geometry = geometry, fill = region, color = region),
-    ) +
+            aes_string(fill = fill_string(), color = fill_string(),
+                       geometry = "geometry")) +
     my_theme +
-    scale_fill_manual(values = color_mapping) +
-    scale_color_manual(values = darkcolors)
+    scale_fill_manual(values = color_mapping()) +
+    scale_color_manual(values = dark_colors_regions)
+  })
 
-  australia_plot <- ggplot() +
+  australia_plot <- reactive({
+    ggplot() +
     geom_sf(data = filter(IRR, name == "Oceania"),
-            aes(geometry = geometry, fill = region, color = region),
+            aes_string(fill = fill_string(), color = fill_string(),
+                       geometry = "geometry")
     ) +
     my_theme +
-    scale_fill_manual(values = color_mapping) +
-    scale_color_manual(values = darkcolors)
+    scale_fill_manual(values = color_mapping()) +
+    scale_color_manual(values = dark_colors_regions)
+  })
 
-  output$canada_row <- renderPlot(
-
-    tc_plot + bc_plot + pc_plot + mc_plot + qc_plot + ac_plot +
-      mx_plot + caribb_plot + # tc_plot +
-      plot_layout(nrow = 1, widths = 1)
-
-  )
+  # Put plots together
 
   output$canada_col <- renderPlot(
 
-    tc_plot / bc_plot / pc_plot / mc_plot / qc_plot / ac_plot +
+    tc_plot() / bc_plot() / pc_plot() / mc_plot() / qc_plot() / ac_plot() +
       plot_layout(ncol = 1, widths = 1)
 
   )
 
-  output$tc_mx_cb_plot <- renderPlot(
-
-    mx_plot / caribb_plot
-
-  )
+  # output$tc_mx_cb_plot <- renderPlot(
+  #
+  #   mx_plot / caribb_plot
+  #
+  # )
 
   output$irr_plot <- renderPlot(
 
-    europe_plot / africa_plot / sa_plot / asia_plot / australia_plot / mx_plot / caribb_plot +
+    europe_plot() / africa_plot() / sa_plot() / asia_plot() /
+        australia_plot() / mx_plot() / caribb_plot() +
       plot_layout(heights = 1)
+
+  )
+
+  # Area bonus
+
+  output$area_plot <- renderPlot(
+
+    ggplot(area_bonus, aes(x = rank, y = bonus)) +
+      geom_point() +
+      geom_line() +
+      scale_x_continuous(breaks = 1:6) +
+      scale_y_continuous(sec.axis = sec_axis(~ . / (10 * states_in_play),
+                                             name = "% of state points")) +
+      theme_bw() +
+      labs(x = "Area rank", y = "Bonus points")
 
   )
 
