@@ -5,6 +5,8 @@ gs4_auth("trevorkmday1@gmail.com")
 
 ss <- "15pE2hDpqWG1hB3RX9N99JkIXi3mLL0tglbT4XYSWuBk"
 
+# Event Log ====
+
 event_log <- read_sheet(ss, "Event Log [NEW]", range = "A3:H")
 
 event_log_success <- event_log %>%
@@ -17,6 +19,13 @@ players <- c("Dan", "Eli", "John", "Trevor", "Tim", "Rohin")
 regions <- c("Mid-Atlantic" = "MAR", "New England" = "NER",
              "The Frontier" = "FRR", "International" = "IRR",
              "Mountain/Plains" = "MPR")
+
+states_info <- read_sheet(ss, "States List", range = "A1:F") %>%
+  rename(
+    area = `Area (sq. mi)`
+  )
+
+write_csv(states_info, "states_info.csv")
 
 # States in play and area ====
 

@@ -99,16 +99,33 @@ server <- function(input, output) {
 
   # Potential points ====
 
+  # Who is the current player?
   pp <- reactive({ input$view_as })
-  pp_reg <- reactive({ players_table$regions[[which(players_table$p == pp())]] })
+
+  # What regions do they have?
+  pp_reg <- reactive({
+    players_table$regions[[which(players_table$p == pp())]]
+  })
 
   us_states <- reactive({
 
     us_states_shift %>%
       mutate(
 
-        state_points = if_else(pp() %in% current_owner, 0, 10),
-        region_points = if_else(region %in% pp_reg(), 0, 5),
+        state_points = case_when(
+          # If nobody owns it, or if the current player doesn't own it, 10 pts
+          is.na(current_owner) ~ 10,
+          !str_detect(current_owner, pp()) ~ 10,
+          .default = 0
+        ),
+
+        # region_points = if_else(region %in% pp_reg(), 0, 5),
+        region_points = case_when(
+          # If nobody owns that state, it's worth 5; but if the current player
+          # has that region it's worth 0, but if 1
+          region %in% pp_reg() ~ 0,
+          .default = 5
+        ),
 
         potential_points = state_points + region_points
 
